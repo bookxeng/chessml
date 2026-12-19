@@ -13,3 +13,5 @@ Read the entries for the area you're touching. Add one whenever a bug teaches so
 9. **Caches.** Browsers cache `/static/*.js`; after edits, reload with `fetch(…, {cache:'reload'})` or Ctrl+F5.
 10. **Measure before believing.** A first 20-game ladder said SF-2000 was easier than SF-1800. That was noise plus Stockfish at only 100 ms/move. The official test used 1 s/move and 100 games.
 11. **Search-quality settings vs speed.** Batch 32 gives the same move choices as batch 1 in our checks and is 12× faster. Re-check if c_puct or FPU change.
+12. **Python HTTP and broken IPv6.** api.chess.com resolves to IPv6 first; this machine's IPv6 route hangs ~50 s before Python falls back (curl and browsers race both). Connect IPv4-first with a short timeout (`pgnio._connect`). Symptom: a fetch that is instant in curl takes a minute in Python.
+13. **Verify formulas against source, not summaries.** Researcher summaries of lila were second-hand; reading `AccuracyPercent.scala`, `Advice.scala` and scalachess `eval.scala` with `gh api` showed the window padding, the harmonic-mean floor of 1, and that 0.1/0.2/0.3 thresholds are on a −1..1 scale (= 5/10/15 win%).

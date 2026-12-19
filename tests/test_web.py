@@ -123,3 +123,126 @@ def test_settings(client):
     s = client.post("/api/settings", json={"simulations": 0, "audience": "beginner"}).json()
     assert s["simulations"] == 0 and s["audience"] == "beginner"
     assert client.post("/api/settings", json={"audience": "grandmaster"}).status_code == 400
+
+
+# ------------------------------------------------------------------ game review features
+
+FOOLS_MATE = '[White "alice"]\n[Black "bob"]\n[Result "0-1"]\n\n1. f3 {[%clk 0:09:58]} e5 2. g4 Qh4# 0-1'
+
+
+def test_state_history_for_stepping_through(client):
+    client.post("/api/new", json={"mode": "analysis"})
+    client.post("/api/move", json={"move": "e4"})
+    s = client.post("/api/move", json={"move": "e5"}).json()["state"]
+    h = s["history"]
+    assert len(h) == 3 and h[0]["last_move"] is None and h[0]["turn"] == "white"
+    assert h[1]["last_move"] == {"from": "e2", "to": "e4"} and h[2]["pieces"] == s["pieces"]
+
+
+def test_import_pgn(client):
+    s = client.post("/api/import", json={"pgn": FOOLS_MATE}).json()
+    assert s["mode"] == "analysis" and s["sans"] == ["f3", "e5", "g4", "Qh4#"]
+    assert s["outcome"]["result"] == "0-1" and s["headers"]["White"] == "alice"
+    assert len(s["history"]) == 5 and s["history"][4]["in_check"]
+    r = client.post("/api/import", json={"pgn": "1. e4 e5 2. Ke3"})
+    assert r.status_code == 400 and "move 2" in r.json()["detail"]
+    assert client.post("/api/new", json={"mode": "analysis"}).json()["headers"] == {}
+
+
+def test_review_without_stockfish_is_a_400(client):
+    client.post("/api/import", json={"pgn": FOOLS_MATE})
+    assert client.get("/api/review").json()["available"] is False
+    r = client.post("/api/review", json={"depth": 10})
+    assert r.status_code == 400 and "Stockfish" in r.json()["detail"]
+
+
+def test_review_runs_in_background_and_belongs_to_its_game(game, monkeypatch):
+    import time
+
+    from chessml_train import web
+    from chessml_train.review import Analysis, Score
+
+    class FakeStockfish:
+        name = "FakeFish 1"
+
+        def __init__(self, path, depth):
+            pass
+
+        def analyse(self, start_fen, moves, turn):
+            return Analysis(Score(cp=-50 * len(moves)), None, [], 8)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    monkeypatch.setattr(web, "StockfishAnalyser", FakeStockfish)
+    client = TestClient(create_app(game, stockfish="fake-stockfish"))
+    client.post("/api/import", json={"pgn": FOOLS_MATE})
+    assert client.post("/api/review", json={"depth": 10}).json()["status"] in {"running", "done"}
+    for _ in range(100):
+        r = client.get("/api/review").json()
+        if r["status"] == "done":
+            break
+        time.sleep(0.02)
+    res = r["result"]
+    assert r["status"] == "done" and len(res["moves"]) == 4 and len(res["evals"]) == 5
+    assert res["evals"][-1]["label"] == "0-1" and set(res["accuracy"]) == {"white", "black"}
+    assert res["engine"] == "FakeFish 1"
+    # A different game: the old review no longer applies.
+    client.post("/api/new", json={"mode": "analysis"})
+    assert client.get("/api/review").json()["status"] == "idle"
+    assert client.post("/api/review", json={}).status_code == 400   # no moves
+
+
+def test_chesscom_endpoint_reports_bad_usernames(client):
+    r = client.post("/api/chesscom", json={"username": "not a name!"})
+    assert r.status_code == 400
+
+
+def test_new_review_cancels_a_running_one(game, monkeypatch):
+    import threading
+    import time
+
+    from chessml_train import web
+    from chessml_train.review import Analysis, Score
+
+    gate = threading.Event()
+
+    class SlowStockfish:
+        name = "slow"
+
+        def __init__(self, path, depth):
+            pass
+
+        def analyse(self, start_fen, moves, turn):
+            gate.wait(2)
+            return Analysis(Score(cp=0), None, [], 1)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    monkeypatch.setattr(web, "StockfishAnalyser", SlowStockfish)
+    client = TestClient(create_app(game, stockfish="fake"))
+    client.post("/api/import", json={"pgn": FOOLS_MATE})
+    assert client.post("/api/review", json={}).json()["status"] == "running"
+    client.post("/api/import", json={"pgn": "1. e4 e5 *"})
+    assert client.post("/api/review", json={}).status_code == 200   # no "still running" error
+    gate.set()
+    for _ in range(100):
+        r = client.get("/api/review").json()
+        if r["status"] == "done":
+            break
+        time.sleep(0.02)
+    assert r["status"] == "done" and len(r["result"]["moves"]) == 2
+
+
+def test_import_note_and_imported_end(client):
+    s = client.post("/api/import", json={"pgn": "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. e4 e5 1-0"}).json()
+    assert "2 later move" in s["import_note"] and s["at_imported_end"]
+    client.post("/api/undo", json={})
+    assert not client.get("/api/state").json()["at_imported_end"]
