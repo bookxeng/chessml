@@ -22,6 +22,8 @@ from chessml.constants import square_name
 
 from .explain import AUDIENCES, Explanation, engine_facts, make_backend
 from .mcts import SearchResult
+from .pgnio import chesscom_recent_games, parse_pgn
+from .review import StockfishAnalyser, review_game
 from .session import GameSession
 
 STATIC = Path(__file__).parent / "static"
@@ -41,6 +43,19 @@ class ExplainIn(BaseModel):
     target: str = "last"         # "last" = the model's last move, "position" = the engine's choice here
 
 
+class PgnIn(BaseModel):
+    pgn: str
+
+
+class ChessComIn(BaseModel):
+    username: str
+    limit: int = 20
+
+
+class ReviewIn(BaseModel):
+    depth: int = 14
+
+
 class Settings(BaseModel):
     simulations: int | None = None
     audience: str | None = None
@@ -48,6 +63,19 @@ class Settings(BaseModel):
 
 def _colour(c: int | None) -> str | None:
     return None if c is None else ("white" if c == WHITE else "black")
+
+
+def history_json(game: GameSession) -> list[dict]:
+    """Every position of the game (ply 0..n), so the page can step through it locally."""
+    out = []
+    for board in game.history():
+        last = board.move_stack[-1] if board.move_stack else None
+        out.append({
+            "pieces": list(board.squares),
+            "last_move": None if last is None else {"from": square_name(last.from_sq), "to": square_name(last.to_sq)},
+            "in_check": board.in_check(), "turn": _colour(board.turn),
+        })
+    return out
 
 
 def state(game: GameSession) -> dict:
@@ -77,6 +105,10 @@ def state(game: GameSession) -> dict:
         "simulations": game.simulations,
         "llm": game.llm.name if game.llm else None,
         "audience": game.audience,
+        "history": history_json(game),
+        "headers": game.headers,
+        "at_imported_end": game.at_imported_end,
+        "import_note": game.import_note,
     }
 
 
@@ -91,9 +123,74 @@ def explanation_json(e: Explanation, move: str) -> dict:
             "rejected": e.rejected, "facts": e.facts}
 
 
-def create_app(game: GameSession) -> FastAPI:
+class ReviewJob:
+    """One Stockfish game review running in a background thread (a review takes ~10-60 s).
+
+    The review belongs to the game it was started on (`key` = start FEN + moves); the page
+    polls GET /api/review and ignores a result whose key no longer matches the game."""
+
+    def __init__(self, stockfish: str | None):
+        self.stockfish = stockfish
+        self.lock = threading.Lock()
+        self.key: tuple | None = None
+        self.status = "idle"          # idle | running | done | error
+        self.done = self.total = 0
+        self.depth = 0
+        self.result: dict | None = None
+        self.error: str | None = None
+        self.generation = 0           # bumped to cancel a running review
+
+    def start(self, start_fen: str, sans: list[str], depth: int) -> None:
+        if not self.stockfish:
+            raise ValueError("Stockfish was not found: start the app with --stockfish PATH (or set STOCKFISH)")
+        if not sans:
+            raise ValueError("there are no moves to review")
+        key = (start_fen, tuple(sans))
+        with self.lock:
+            if self.status == "running" and self.key == key:
+                return
+            if self.status == "done" and self.key == key and self.depth >= depth:
+                return
+            self.generation += 1      # a review of another game is cancelled at its next position
+            self.key, self.status, self.done, self.total = key, "running", 0, len(sans) + 1
+            self.depth, self.result, self.error = depth, None, None
+            gen = self.generation
+        threading.Thread(target=self._run, args=(gen, start_fen, list(sans), depth), daemon=True).start()
+
+    def _run(self, gen: int, start_fen: str, sans: list[str], depth: int) -> None:
+        class Cancelled(Exception):
+            pass
+
+        def progress(done: int, total: int) -> None:
+            if self.generation != gen:
+                raise Cancelled
+            self.done, self.total = done, total
+        try:
+            with StockfishAnalyser(self.stockfish, depth=depth) as sf:
+                result = review_game(start_fen, sans, sf.analyse, progress)
+                result["engine"] = sf.name
+            outcome = ("done", result, None)
+        except Cancelled:
+            return
+        except Exception as e:  # report any failure to the page instead of dying silently
+            outcome = ("error", None, str(e) or type(e).__name__)
+        with self.lock:
+            if self.generation == gen:
+                self.status, self.result, self.error = outcome
+
+    def json(self, start_fen: str, sans: list[str]) -> dict:
+        with self.lock:
+            current = self.key == (start_fen, tuple(sans))
+            return {"available": bool(self.stockfish), "status": self.status if current else "idle",
+                    "done": self.done, "total": self.total, "depth": self.depth,
+                    "error": self.error if current else None,
+                    "result": self.result if current and self.status == "done" else None}
+
+
+def create_app(game: GameSession, stockfish: str | None = None) -> FastAPI:
     app = FastAPI(title="chessml")
     lock = threading.Lock()  # Search and LLM calls are slow; keep requests from interleaving
+    review = ReviewJob(stockfish)
 
     def guarded(fn):
         with lock:
@@ -163,6 +260,37 @@ def create_app(game: GameSession) -> FastAPI:
                     "state": state(game)}
         return guarded(run)
 
+    @app.post("/api/import")
+    def import_pgn(body: PgnIn):
+        def run():
+            pg = parse_pgn(body.pgn)
+            note = (f"The game ended by {'threefold repetition or the 50-move rule'} after move "
+                    f"{len(pg.sans)}; {pg.dropped} later move(s) were ignored.") if pg.dropped else ""
+            game.load_game(pg.start_fen, pg.sans, pg.headers, note)
+            return state(game)
+        return guarded(run)
+
+    @app.post("/api/chesscom")
+    def chesscom(body: ChessComIn):
+        # Network only (no game state), so it does not take the session lock.
+        try:
+            return {"games": chesscom_recent_games(body.username, max(1, min(body.limit, 50)))}
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/review")
+    def start_review(body: ReviewIn):
+        def run():
+            review.start(game.start_fen, game.sans, max(6, min(body.depth, 22)))
+            return review.json(game.start_fen, game.sans)
+        return guarded(run)
+
+    @app.get("/api/review")
+    def review_status():
+        with lock:
+            start_fen, sans = game.start_fen, list(game.sans)
+        return review.json(start_fen, sans)
+
     @app.post("/api/settings")
     def settings(body: Settings):
         def run():
@@ -183,6 +311,7 @@ def main(argv: list[str] | None = None) -> None:
     import uvicorn
 
     from .player import load_model
+    from .stockfish import find_stockfish
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--model", required=True, help="chess network checkpoint (best.pt)")
@@ -191,6 +320,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--llm", choices=["none", "ollama", "openai", "hf"], default="none")
     ap.add_argument("--llm-model", default=None)
     ap.add_argument("--audience", choices=sorted(AUDIENCES), default="club")
+    ap.add_argument("--stockfish", default=None, help="Stockfish binary for game review "
+                    "(default: $STOCKFISH or stockfish on PATH)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--no-browser", action="store_true")
@@ -202,7 +333,9 @@ def main(argv: list[str] | None = None) -> None:
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, [url]).start()
     print(f"chessml web app on {url}  (Ctrl+C to stop)")
-    uvicorn.run(create_app(game), host=args.host, port=args.port, log_level="warning")
+    stockfish = find_stockfish(args.stockfish)
+    print(f"Game review: {'Stockfish at ' + stockfish if stockfish else 'off (no Stockfish found; pass --stockfish PATH)'}")
+    uvicorn.run(create_app(game, stockfish), host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@
       "name": "chessml-web",
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "chessml_train.web", "--model", "runs/sl-10x128/best.pt", "--device", "cuda",
-                      "--llm", "ollama", "--no-browser", "--port", "8000"],
+                      "--llm", "ollama", "--no-browser", "--port", "8000", "--stockfish", "E:/tools/stockfish/stockfish-windows-x86-64-universal.exe"],
       "port": 8000
     }
   ]

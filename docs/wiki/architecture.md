@@ -31,6 +31,8 @@ Extras: `[dev]` pytest · `[train]` torch · `[llm]` openai, transformers, accel
 | `chessml_train/session.py` | `GameSession`: UI-independent game logic (play + analysis board) |
 | `chessml_train/play.py` | Terminal game on GameSession |
 | `chessml_train/web.py` + `static/` | FastAPI app + plain HTML/CSS/JS board |
+| `chessml_train/pgnio.py` | PGN parsing + chess.com public API |
+| `chessml_train/review.py` | Stockfish game review: Lichess win%/accuracy, move labels |
 
 ## Data flow
 

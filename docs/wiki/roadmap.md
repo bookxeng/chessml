@@ -10,11 +10,11 @@
 
 ## Done (merged PRs)
 
-#1 dataset snapshot fix · #2 Supervised model training · #3 terminal play · #4 Search, greedy bot, Stockfish ladder · #5 LLM explanations · #6 web app + GameSession (+ board-input fix).
+#1 dataset snapshot fix · #2 Supervised model training · #3 terminal play · #4 Search, greedy bot, Stockfish ladder · #5 LLM explanations · #6 web app + GameSession (+ board-input fix) · #7 wiki + agent workflow · game review: stepping, PGN/chess.com import, Stockfish labels/accuracy/eval graph ([game-review.md](game-review.md)).
 
 ## Next (proposed, not started)
 
-1. **Game review (chess.com-style).** Step through a game (◀ ▶ / move clicks), PGN import, chess.com public API by username, Stockfish 19 analysis per ply (eval graph, best move + line), labels by win-probability loss (Lichess thresholds: 10 / 20 / 30%), Lichess-style accuracy %, and an LLM coach grounded in Stockfish facts. Open decisions: full SF19 locally (recommended) vs browser "lite"; username + paste (recommended); LLM coach now or later.
+1. **LLM coach for game review** (optional): explain a reviewed mistake with the LLM, grounded in Stockfish facts. Game review itself is done (see below).
 2. **Hugging Face backend real test.** Download Qwen3-1.7B (~3.4 GB), run one real explanation. "Hugging Face" is already on the user's resume, so do this before they apply.
 3. **Docker.** A Dockerfile for the web app, so Docker on the resume has evidence.
 4. Make the GitHub repo public + add the link to the resume (user's decision).
