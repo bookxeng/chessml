@@ -10,7 +10,7 @@
 
 ## Done (merged PRs)
 
-#1 dataset snapshot fix · #2 Supervised model training · #3 terminal play · #4 Search, greedy bot, Stockfish ladder · #5 LLM explanations · #6 web app + GameSession (+ board-input fix) · #7 wiki + agent workflow · game review: stepping, PGN/chess.com import, Stockfish labels/accuracy/eval graph ([game-review.md](game-review.md)).
+#1 dataset snapshot fix · #2 Supervised model training · #3 terminal play · #4 Search, greedy bot, Stockfish ladder · #5 LLM explanations · #6 web app + GameSession (+ board-input fix) · #7 wiki + agent workflow · #8 game review: stepping, PGN/chess.com import, Stockfish labels/accuracy/eval graph ([game-review.md](game-review.md)) · move sounds ([web-app.md](web-app.md)).
 
 ## Next (proposed, not started)
 

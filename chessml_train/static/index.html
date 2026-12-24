@@ -97,6 +97,10 @@
             <option value="beginner">Beginner</option>
           </select>
         </label>
+        <div class="sound" role="group" aria-label="Sound">
+          <span>Sound</span>
+          <div><button id="mute">🔊</button><input id="volume" type="range" min="0" max="100" step="5" aria-label="Volume"></div>
+        </div>
         <div id="llm-name" class="muted small"></div>
       </div>
 
@@ -127,6 +131,7 @@
       </div>
     </aside>
   </main>
+  <script src="/static/sounds.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

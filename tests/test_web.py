@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 
 import pytest
 
@@ -9,7 +11,7 @@ from fastapi.testclient import TestClient
 from chessml import BLACK, WHITE
 from chessml_train.model import ChessNet, NetConfig
 from chessml_train.session import GameSession
-from chessml_train.web import create_app
+from chessml_train.web import STATIC, create_app
 
 TINY = NetConfig(blocks=1, filters=8, value_channels=2, value_hidden=8)
 PROMOTION = "8/P6k/8/8/8/8/8/K7 w - - 0 1"
@@ -67,6 +69,24 @@ def test_session_raw_policy_and_explain_rules(game):
 def test_index_and_static(client):
     assert "chessml" in client.get("/").text
     assert client.get("/static/app.js").status_code == 200
+    page = client.get("/").text
+    assert client.get("/static/sounds.js").status_code == 200
+    assert page.index("sounds.js") < page.index("app.js")  # app.js uses Sound
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_sounds_follow_the_move_notation():
+    cases = [("e4", False), ("Nxf7", False), ("exd6", False), ("O-O-O+", False), ("Bb5+", False),
+             ("Qxf7#", True), ("exd8=Q+", False), ("Kh1", True), ("Qg6+", True)]
+    script = ("const {soundsFor, Sound} = require(process.argv[1]);"
+              "const out = JSON.parse(process.argv[2]).map(([san, end]) => soundsFor(san, end));"
+              "console.log(JSON.stringify({out, names: Sound.names}));")
+    run = subprocess.run(["node", "-e", script, str(STATIC / "sounds.js"), json.dumps(cases)],
+                         capture_output=True, text=True, check=True)
+    got = json.loads(run.stdout)
+    assert got["out"] == [["move"], ["capture"], ["capture"], ["castle", "check"], ["move", "check"],
+                          ["capture", "mate"], ["capture", "promote", "check"], ["move", "end"], ["move", "end"]]
+    assert {name for effects in got["out"] for name in effects} <= set(got["names"])
 
 
 def test_state_at_start(client):

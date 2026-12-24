@@ -29,4 +29,4 @@ The project's knowledge base for agents and humans. **Read this page first, then
 
 A chess rules engine written from scratch in Python (`chessml`), plus a training/play stack (`chessml_train`). A 3.5M-parameter AlphaZero-style ResNet trained on 38.8M positions from 500K Lichess games (≥2000 Elo) predicts strong players' moves 53% of the time. With MCTS at 800 simulations it scored **73.5% over 100 games vs Stockfish 19 limited to 2000 Elo** (goal B). A local LLM (Qwen3 8B via Ollama) explains moves using only engine facts, and a FastAPI web app lets you play, analyse, ask for explanations, and import and review games (chess.com or PGN) with Stockfish in the browser.
 
-_Last verified: 2026-12-19 (branch game-review, 130 fast tests passing)._
+_Last verified: 2026-12-25 (branch move-sounds, 137 fast tests passing)._
