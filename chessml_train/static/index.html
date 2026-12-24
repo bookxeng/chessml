@@ -31,10 +31,43 @@
         <div id="board" class="board" aria-label="Chess board"></div>
         <div id="promo" class="promo" hidden></div>
       </div>
+      <div class="nav" role="group" aria-label="Step through the game">
+        <button id="nav-first" title="Start (Home)">⏮</button>
+        <button id="nav-prev" title="Previous move (←)">◀</button>
+        <span id="nav-pos" class="muted small"></span>
+        <button id="nav-next" title="Next move (→)">▶</button>
+        <button id="nav-last" title="Current position (End)">⏭</button>
+      </div>
+      <div id="game-title" class="muted small" hidden></div>
       <div id="moves" class="moves"></div>
     </section>
 
     <aside class="panel">
+      <div class="card" id="review-card">
+        <div class="card-title">Game review <span class="muted">(Stockfish)</span></div>
+        <div class="review-start">
+          <button id="review-btn">Review game</button>
+          <label class="small muted">Depth
+            <select id="review-depth">
+              <option value="10">10 (fast)</option>
+              <option value="14" selected>14</option>
+              <option value="18">18 (slow)</option>
+            </select>
+          </label>
+        </div>
+        <div id="review-progress" class="progress" hidden><span></span></div>
+        <div id="review-msg" class="muted small"></div>
+        <div id="review-body" hidden>
+          <div class="acc">
+            <div><div class="acc-num" id="acc-white">–</div><div class="muted small" id="acc-white-name">White</div></div>
+            <div><div class="acc-num" id="acc-black">–</div><div class="muted small" id="acc-black-name">Black</div></div>
+          </div>
+          <svg id="graph" class="graph" viewBox="0 0 400 100" preserveAspectRatio="none" aria-label="Evaluation graph: click to jump to a move"></svg>
+          <div id="review-move" class="review-move"></div>
+          <table id="review-counts" class="counts"></table>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title">Model's evaluation <span class="muted">(network Value)</span></div>
         <div class="evalbar"><span id="ev-w" class="ev-w"></span><span id="ev-d" class="ev-d"></span><span id="ev-b" class="ev-b"></span></div>
@@ -70,6 +103,20 @@
       <div class="card">
         <div class="card-title" id="search-title">Engine's top moves</div>
         <div id="search" class="muted small">Make a move or press Hint to see what Search thinks.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Import a game</div>
+        <div class="import-row">
+          <input id="cc-user" placeholder="chess.com username" spellcheck="false" autocomplete="off">
+          <button id="cc-find">Find games</button>
+        </div>
+        <div id="cc-games" class="cc-games"></div>
+        <details id="pgn-details">
+          <summary class="small">…or paste a PGN</summary>
+          <textarea id="pgn" rows="6" placeholder="[Event &quot;…&quot;]&#10;1. e4 e5 2. Nf3 …" spellcheck="false"></textarea>
+          <button id="load-pgn">Load PGN</button>
+        </details>
       </div>
 
       <div class="card" id="explain-card" hidden>

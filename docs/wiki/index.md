@@ -19,6 +19,7 @@ The project's knowledge base for agents and humans. **Read this page first, then
 | [evaluation.md](evaluation.md) | Arena, Opponent ladder, Stockfish harness, goal-B result |
 | [llm-explainer.md](llm-explainer.md) | Explanations: engine facts, guardrail, Ollama / Hugging Face backends |
 | [web-app.md](web-app.md) | GameSession, FastAPI endpoints, browser UI, how to run it |
+| [game-review.md](game-review.md) | PGN / chess.com import, stepping through games, Stockfish review: labels, accuracy, eval graph |
 | [runbook.md](runbook.md) | Every command, local paths, environment setup |
 | [lessons.md](lessons.md) | Bugs found and gotchas: read before touching the same area |
 | [roadmap.md](roadmap.md) | Milestone status, what's next, open decisions |
@@ -26,6 +27,6 @@ The project's knowledge base for agents and humans. **Read this page first, then
 
 ## Project in one paragraph
 
-A chess rules engine written from scratch in Python (`chessml`), plus a training/play stack (`chessml_train`). A 3.5M-parameter AlphaZero-style ResNet trained on 38.8M positions from 500K Lichess games (≥2000 Elo) predicts strong players' moves 53% of the time. With MCTS at 800 simulations it scored **73.5% over 100 games vs Stockfish 19 limited to 2000 Elo** (goal B). A local LLM (Qwen3 8B via Ollama) explains moves using only engine facts, and a FastAPI web app lets you play, analyse and ask for explanations in the browser.
+A chess rules engine written from scratch in Python (`chessml`), plus a training/play stack (`chessml_train`). A 3.5M-parameter AlphaZero-style ResNet trained on 38.8M positions from 500K Lichess games (≥2000 Elo) predicts strong players' moves 53% of the time. With MCTS at 800 simulations it scored **73.5% over 100 games vs Stockfish 19 limited to 2000 Elo** (goal B). A local LLM (Qwen3 8B via Ollama) explains moves using only engine facts, and a FastAPI web app lets you play, analyse, ask for explanations, and import and review games (chess.com or PGN) with Stockfish in the browser.
 
-_Last verified: 2026-12-16 (main @ 9feff80, 110 fast tests passing)._
+_Last verified: 2026-12-19 (branch game-review, 130 fast tests passing)._

@@ -22,7 +22,7 @@
 | Match | `python -m chessml_train.arena --model runs/sl-10x128/best.pt --simulations 800 --opponent stockfish --elo 2000 --movetime 1000 --games 100` |
 | Terminal play | `python -m chessml_train.play --model runs/sl-10x128/best.pt --simulations 800 --device cuda --llm ollama` |
 | Explain one position | `python -m chessml_train.explain --model runs/sl-10x128/best.pt --llm ollama --show-facts` |
-| Web app | `python -m chessml_train.web --model runs/sl-10x128/best.pt --device cuda --llm ollama` |
+| Web app | `python -m chessml_train.web --model runs/sl-10x128/best.pt --device cuda --llm ollama --stockfish E:\tools\stockfish\stockfish-windows-x86-64-universal.exe` (Stockfish only needed for game review) |
 | Engine-only CLI | `python -m chessml` |
 
 ## Git workflow

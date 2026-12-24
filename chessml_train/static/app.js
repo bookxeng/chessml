@@ -10,7 +10,16 @@ let flipped = false;     // board orientation (white at the bottom when false)
 let selected = null;     // selected square name, e.g. "e2"
 let busy = false;        // a request is running
 let hintMove = null;     // {from, to} of the engine's suggested move
+let viewPly = null;      // ply shown on the board while stepping through the game; null = live
+let review = null;       // latest GET /api/review answer
+let reviewTimer = null;
 
+const LABEL_TEXT = { best: "Best", excellent: "Excellent", good: "Good", inaccuracy: "Inaccuracy",
+                     mistake: "Mistake", blunder: "Blunder", forced: "Forced" };
+const LABEL_MARK = { best: "★", excellent: "!", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??", forced: "□" };
+const LIST_MARKED = new Set(["inaccuracy", "mistake", "blunder"]);  // marked in the move list
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const sqName = (i) => FILES[i % 8] + (Math.floor(i / 8) + 1);
 const sqIndex = (name) => FILES.indexOf(name[0]) + 8 * (Number(name[1]) - 1);
 
@@ -29,13 +38,34 @@ function setStatus(text, kind = "") {
   el.className = "status " + kind;
 }
 
+const lastPly = () => S.history.length - 1;
+const viewing = () => viewPly !== null && viewPly < lastPly();
+const shownPly = () => (viewing() ? viewPly : lastPly());
+const reviewMoves = () => (review && review.result ? review.result.moves : null);
+
+function moveNumber(ply) {  // "12." or "12…" for the move that reaches `ply`
+  const blackFirst = S.start_fen.split(" ")[1] === "b";
+  const start = Number(S.start_fen.split(" ")[5]) || 1;
+  const k = ply - 1 + (blackFirst ? 1 : 0);
+  return `${start + Math.floor(k / 2)}${k % 2 === 0 ? "." : "…"}`;
+}
+
 function statusText() {
+  if (viewing()) {
+    const ply = viewPly;
+    return ply === 0 ? "Viewing the start position (press ⏭ or End to return)"
+      : `Viewing after ${moveNumber(ply)} ${S.sans[ply - 1]} (press ⏭ or End to return)`;
+  }
   if (S.outcome) {
     const r = S.outcome.reason.replaceAll("_", " ");
     return `Game over: ${S.outcome.result} (${r})`;
   }
   const side = S.turn === "white" ? "White" : "Black";
   const check = S.in_check ? " — check!" : "";
+  const h = S.headers || {};
+  if (h.Result && h.Result !== "*" && S.at_imported_end) {  // e.g. a chess.com game lost on time
+    return `Game ended ${h.Result}${h.Termination ? " (" + h.Termination + ")" : ""} — ${side} to move here`;
+  }
   if (S.mode === "analysis") return `Analysis board: ${side} to move${check}`;
   return (S.turn === S.human ? `Your move (${side})` : `Model to move (${side})`) + check;
 }
@@ -43,7 +73,7 @@ function statusText() {
 // ------------------------------------------------------------------ board
 
 function canMoveFrom(name) {
-  if (busy || !S || S.outcome || S.model_to_move) return false;
+  if (busy || !S || S.outcome || S.model_to_move || viewing()) return false;
   const p = S.pieces[sqIndex(name)];
   if (!p || (p > 0 ? "white" : "black") !== S.turn) return false;
   return S.legal.some((m) => m.from === name);
@@ -52,22 +82,30 @@ function canMoveFrom(name) {
 function renderBoard() {
   const board = $("board");
   board.innerHTML = "";
-  const targets = selected ? new Set(S.legal.filter((m) => m.from === selected).map((m) => m.to)) : new Set();
-  const kingInCheck = S.in_check
-    ? sqName(S.pieces.findIndex((p) => p === (S.turn === "white" ? 6 : -6))) : null;
+  const V = viewing() ? S.history[viewPly] : S;   // the position on the board
+  board.classList.toggle("viewing", viewing());
+  const targets = selected && !viewing() ? new Set(S.legal.filter((m) => m.from === selected).map((m) => m.to)) : new Set();
+  const kingInCheck = V.in_check
+    ? sqName(V.pieces.findIndex((p) => p === (V.turn === "white" ? 6 : -6))) : null;
+  const ply = shownPly();
+  const rm = reviewMoves();
+  const label = rm && ply > 0 ? rm[ply - 1] : null;  // review label of the move that led here
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
       const rank = flipped ? row : 7 - row;
       const file = flipped ? 7 - col : col;
       const i = rank * 8 + file;
       const name = sqName(i);
-      const p = S.pieces[i];
+      const p = V.pieces[i];
       const sq = document.createElement("div");
       sq.className = "sq " + ((rank + file) % 2 ? "light" : "dark");
       sq.dataset.sq = name;
-      if (S.last_move && (S.last_move.from === name || S.last_move.to === name)) sq.classList.add("last");
+      if (V.last_move && (V.last_move.from === name || V.last_move.to === name)) sq.classList.add("last");
+      if (label && V.last_move && V.last_move.to === name) {
+        sq.insertAdjacentHTML("beforeend", `<span class="lbl sq-lbl ${label.label}" title="${LABEL_TEXT[label.label]}">${LABEL_MARK[label.label]}</span>`);
+      }
       if (selected === name) sq.classList.add("sel");
-      if (hintMove && (hintMove.from === name || hintMove.to === name)) sq.classList.add("hint");
+      if (hintMove && !viewing() && (hintMove.from === name || hintMove.to === name)) sq.classList.add("hint");
       if (targets.has(name)) sq.classList.add("target", ...(p ? ["occupied"] : []));
       if (kingInCheck === name) sq.classList.add("check");
       if (col === 0) sq.insertAdjacentHTML("beforeend", `<span class="coord rank">${rank + 1}</span>`);
@@ -202,19 +240,190 @@ function renderEval() {
 }
 
 function renderMoves() {
-  const blackFirst = S.start_fen.split(" ")[1] === "b";
-  let n = Number(S.start_fen.split(" ")[5]) || 1;
+  const rm = reviewMoves();
+  const cur = shownPly();
   const parts = [];
   S.sans.forEach((san, i) => {
-    const whiteMove = blackFirst ? i % 2 === 1 : i % 2 === 0;
-    if (whiteMove) parts.push(`<span class="num">${n}.</span>`);
-    else if (i === 0) parts.push(`<span class="num">${n}…</span>`);
-    const cls = i === S.sans.length - 1 ? ' class="cur"' : "";
-    parts.push(`<span${cls}>${san}</span>`);
-    if (!whiteMove) n++;
+    const ply = i + 1;
+    const num = moveNumber(ply);
+    if (num.endsWith(".") || i === 0) parts.push(`<span class="num">${num}</span>`);
+    const lab = rm && rm[i] && LIST_MARKED.has(rm[i].label)
+      ? `<span class="lbl ${rm[i].label}" title="${LABEL_TEXT[rm[i].label]}">${LABEL_MARK[rm[i].label]}</span>` : "";
+    parts.push(`<span class="mv${ply === cur ? " cur" : ""}" data-ply="${ply}">${san}${lab}</span>`);
   });
   $("moves").innerHTML = parts.join(" ") || '<span class="muted">No moves yet.</span>';
 }
+
+$("moves").addEventListener("click", (e) => {
+  const el = e.target.closest(".mv");
+  if (el) goTo(Number(el.dataset.ply));
+});
+
+// ------------------------------------------------------------------ stepping through the game
+
+function goTo(ply) {
+  if (!S || busy) return;
+  ply = Math.max(0, Math.min(lastPly(), ply));
+  viewPly = ply === lastPly() ? null : ply;
+  selected = null;
+  renderView();
+}
+
+function renderView() {  // what changes when the shown ply changes
+  renderBoard();
+  renderMoves();
+  renderNav();
+  renderReviewMove();
+  renderGraph();
+  setStatus(statusText());
+  $("hint").disabled = S.simulations === 0 || !!S.outcome || viewing();
+  $("explain").disabled = !S.llm || S.simulations === 0 || viewing();
+}
+
+function renderNav() {
+  const ply = shownPly(), n = lastPly();
+  $("nav-pos").textContent = n === 0 ? "no moves" : ply === 0 ? `start / ${n}` : `ply ${ply} / ${n}`;
+  $("nav-first").disabled = $("nav-prev").disabled = ply === 0;
+  $("nav-next").disabled = $("nav-last").disabled = ply === n;
+}
+
+$("nav-first").onclick = () => goTo(0);
+$("nav-prev").onclick = () => goTo(shownPly() - 1);
+$("nav-next").onclick = () => goTo(shownPly() + 1);
+$("nav-last").onclick = () => goTo(lastPly());
+document.addEventListener("keydown", (e) => {
+  if (!S || e.target.closest("input, textarea, select") || e.altKey || e.ctrlKey || e.metaKey) return;
+  const go = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, Home: 0, End: lastPly() }[e.key];
+  if (go === undefined) return;
+  e.preventDefault();
+  goTo(go);
+});
+
+// ------------------------------------------------------------------ game review
+
+function renderReview() {
+  const r = review;
+  const running = r && r.status === "running";
+  $("review-btn").disabled = busy || running || !r || !r.available || S.sans.length === 0;
+  $("review-progress").hidden = !running;
+  if (running) $("review-progress").firstElementChild.style.width = `${(100 * r.done) / Math.max(1, r.total)}%`;
+  let msg = "";
+  if (!r) msg = "";
+  else if (!r.available) msg = "Stockfish not found: start the app with --stockfish PATH.";
+  else if (running) msg = `Stockfish is analysing position ${r.done} of ${r.total} (depth ${r.depth})…`;
+  else if (r.status === "error") msg = `Review failed: ${r.error}`;
+  else if (r.status === "idle") msg = S.sans.length ? "Analyse every move with Stockfish: labels, accuracy and an eval graph." : "Play or import a game first.";
+  else if (r.result) msg = `${r.result.engine ?? "Stockfish"}, depth ${r.result.depth}. Accuracy uses the Lichess formula.`;
+  if (S.import_note) msg = `${S.import_note} ${msg}`;
+  $("review-msg").textContent = msg;
+  $("review-body").hidden = !(r && r.result);
+  if (r && r.result) {
+    const acc = r.result.accuracy, h = S.headers || {};
+    $("acc-white").textContent = acc.white == null ? "–" : acc.white.toFixed(1);
+    $("acc-black").textContent = acc.black == null ? "–" : acc.black.toFixed(1);
+    $("acc-white-name").textContent = `White${h.White ? " · " + h.White : ""}`;
+    $("acc-black-name").textContent = `Black${h.Black ? " · " + h.Black : ""}`;
+    const counts = r.result.counts;
+    $("review-counts").innerHTML = `<tr><th></th><th>White</th><th>Black</th></tr>` +
+      Object.keys(LABEL_TEXT).map((k) => `<tr><td><span class="lbl ${k}">${LABEL_MARK[k]}</span> ${LABEL_TEXT[k]}</td>
+        <td>${counts.white[k]}</td><td>${counts.black[k]}</td></tr>`).join("");
+  }
+  renderGraph();
+  renderReviewMove();
+}
+
+function renderGraph() {
+  const svg = $("graph");
+  if (!review || !review.result) { svg.innerHTML = ""; return; }
+  const ev = review.result.evals, n = ev.length - 1;
+  const x = (i) => (n === 0 ? 0 : (400 * i) / n);
+  const y = (e) => 100 - e.win;   // white's win% from the bottom
+  const pts = ev.map((e, i) => `${x(i).toFixed(1)},${y(e).toFixed(1)}`).join(" ");
+  const dots = review.result.moves.filter((m) => LIST_MARKED.has(m.label)).map((m) =>
+    `<circle class="dot" cx="${x(m.ply)}" cy="${y(ev[m.ply])}" r="3.5" fill="var(--${m.label})" stroke="#fff" stroke-width="1"><title>${moveNumber(m.ply)} ${m.san}: ${LABEL_TEXT[m.label]}</title></circle>`).join("");
+  const cx = x(shownPly());
+  svg.innerHTML = `<polygon class="area" points="0,100 ${pts} 400,100"></polygon>
+    <line class="mid" x1="0" y1="50" x2="400" y2="50"></line>
+    <line class="cursor" x1="${cx}" y1="0" x2="${cx}" y2="100"></line>${dots}`;
+}
+
+$("graph").addEventListener("click", (e) => {
+  if (!review || !review.result) return;
+  const rect = $("graph").getBoundingClientRect();
+  const n = review.result.evals.length - 1;
+  goTo(Math.round(((e.clientX - rect.left) / rect.width) * n));
+});
+
+function renderReviewMove() {
+  const el = $("review-move");
+  if (!review || !review.result) { el.innerHTML = ""; return; }
+  const ply = shownPly();
+  const ev = review.result.evals[ply];
+  if (ply === 0) { el.innerHTML = `Start position · eval <b>${ev.label}</b>`; return; }
+  const m = review.result.moves[ply - 1];
+  const bad = ["good", "inaccuracy", "mistake", "blunder"].includes(m.label);
+  const best = m.best_san && bad ? ` Best was <b>${m.best_san}</b>.` : "";
+  const loss = m.loss >= 0.5 ? ` <span class="muted">(−${m.loss.toFixed(1)}% win chance)</span>` : "";
+  el.innerHTML = `${moveNumber(ply)} <b>${m.san}</b> <span class="lbl ${m.label}">${LABEL_MARK[m.label]}</span> ${LABEL_TEXT[m.label]}${loss}.${best}
+    <div class="muted small">Eval ${m.eval_before.label} → <b>${m.eval_after.label}</b> · move accuracy ${m.accuracy.toFixed(0)}%</div>`;
+}
+
+async function loadReview() {
+  try { review = await api("/api/review"); } catch { review = null; }
+  renderReview();
+  renderBoard();
+  renderMoves();
+  clearTimeout(reviewTimer);
+  if (review && review.status === "running") reviewTimer = setTimeout(loadReview, 700);
+}
+
+$("review-btn").onclick = async () => {
+  try {
+    review = await api("/api/review", { depth: Number($("review-depth").value) });
+    viewPly = viewPly ?? 0;   // start the walk-through at the first move
+  } catch (err) {
+    setStatus(err.message, "error");
+    return;
+  }
+  loadReview();
+};
+
+// ------------------------------------------------------------------ importing games
+
+function loadGame(pgn, flip) {
+  hintMove = null;
+  $("explain-card").hidden = true;
+  run("Loading the game…", async () => {
+    S = await api("/api/import", { pgn });
+    $("mode").value = "analysis";
+    flipped = !!flip;
+    viewPly = 0;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+}
+
+$("load-pgn").onclick = () => loadGame($("pgn").value);
+$("cc-user").addEventListener("keydown", (e) => { if (e.key === "Enter") $("cc-find").click(); });
+$("cc-find").onclick = () => {
+  const user = $("cc-user").value.trim();
+  const box = $("cc-games");
+  run("Fetching games from chess.com…", async () => {
+    const { games } = await api("/api/chesscom", { username: user });
+    box.innerHTML = "";
+    if (!games.length) box.innerHTML = '<span class="muted small">No standard games found.</span>';
+    for (const g of games) {
+      const b = document.createElement("button");
+      const date = g.end_time ? new Date(g.end_time * 1000).toLocaleDateString() : "";
+      const userIsBlack = g.black.toLowerCase() === user.toLowerCase();
+      const mine = userIsBlack ? g.black_result : g.white_result;
+      const res = mine === "win" ? "won" : ["agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"].includes(mine) ? "draw" : "lost";
+      b.innerHTML = `${esc(g.white)} (${esc(g.white_rating ?? "?")}) vs ${esc(g.black)} (${esc(g.black_rating ?? "?")})
+        <span class="res">${res} · ${esc(g.time_class ?? g.time_control ?? "")} · ${esc(date)}</span>`;
+      b.onclick = () => loadGame(g.pgn, userIsBlack);
+      box.appendChild(b);
+    }
+  });
+};
 
 function renderSearch(search, title) {
   $("search-title").textContent = title;
@@ -255,16 +464,22 @@ function renderExplanation(x) {
 }
 
 function render() {
+  if (viewPly !== null && viewPly >= lastPly()) viewPly = null;
   renderBoard();
   renderEval();
   renderMoves();
+  renderNav();
+  renderReview();
   setStatus(statusText());
   $("sims").value = String(S.simulations);
   $("audience").value = S.audience;
   $("fen-box").hidden = S.mode !== "analysis";
   $("llm-name").textContent = S.llm ? `LLM: ${S.llm}` : "LLM: off (start the server with --llm ollama)";
-  $("explain").disabled = !S.llm || S.simulations === 0;
-  $("hint").disabled = S.simulations === 0 || !!S.outcome;
+  $("explain").disabled = !S.llm || S.simulations === 0 || viewing();
+  const h = S.headers || {};
+  $("game-title").hidden = !h.White;
+  $("game-title").textContent = h.White ? `${h.White}${h.WhiteElo ? " (" + h.WhiteElo + ")" : ""} vs ${h.Black}${h.BlackElo ? " (" + h.BlackElo + ")" : ""} · ${h.Result ?? ""}${h.Date ? " · " + h.Date : ""}` : "";
+  $("hint").disabled = S.simulations === 0 || !!S.outcome || viewing();
   $("explain").textContent = S.mode === "analysis" ? "Explain best move" : "Explain model's move";
 }
 
@@ -285,6 +500,7 @@ async function run(label, fn) {
   }
   busy = false;
   render();
+  loadReview();
 }
 
 async function engineMoveIfNeeded() {
@@ -297,6 +513,7 @@ async function engineMoveIfNeeded() {
 
 function doMove(uci) {
   hintMove = null;
+  viewPly = null;
   run("Moving…", async () => {
     S = (await api("/api/move", { move: uci })).state;
     render();
@@ -308,6 +525,7 @@ function doMove(uci) {
 function newGame(fen) {
   const mode = $("mode").value;
   hintMove = null;
+  viewPly = null;
   flipped = mode === "play-black";
   $("explain-card").hidden = true;
   run("Starting…", async () => {
@@ -328,6 +546,7 @@ $("mode").onchange = () => { $("fen-box").hidden = $("mode").value !== "analysis
 $("flip").onclick = () => { flipped = !flipped; renderBoard(); };
 $("undo").onclick = () => run("Undoing…", async () => {
   hintMove = null;
+  viewPly = null;
   S = await api("/api/undo", {});
 });
 $("hint").onclick = () => run("Searching…", async () => {
@@ -357,6 +576,7 @@ $("audience").onchange = () => run("Saving…", async () => {
     $("mode").value = S.mode === "analysis" ? "analysis" : (S.human === "black" ? "play-black" : "play-white");
     flipped = S.human === "black";
     render();
+    loadReview();
   } catch (err) {
     setStatus("Could not reach the chessml server: " + err.message, "error");
   }

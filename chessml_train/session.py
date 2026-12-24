@@ -60,6 +60,33 @@ class GameSession:
         self.human = human
         self.sans: list[str] = []
         self.last_decision: Decision | None = None
+        self.headers: dict[str, str] = {}   # PGN headers of an imported game
+        self.imported_sans: list[str] = []   # its moves (moves after that are the user's)
+        self.import_note = ""
+
+    def load_game(self, start_fen: str, sans: list[str], headers: dict[str, str] | None = None,
+                  note: str = "") -> None:
+        """Load a finished game (e.g. from PGN) onto an analysis board, at its last position."""
+        self.new_game(None, start_fen)
+        for san in sans:
+            self.play(san)
+        self.headers = dict(headers or {})
+        self.imported_sans = list(self.sans)
+        self.import_note = note
+
+    @property
+    def at_imported_end(self) -> bool:
+        """True while the board shows exactly the imported game (no moves changed)."""
+        return bool(self.imported_sans) and self.sans == self.imported_sans
+
+    def history(self) -> list[Board]:
+        """The board after every ply, from the start position (ply 0) to the current one."""
+        board = Board(self.start_fen)
+        boards = [board.copy()]
+        for move in self.board.move_stack:
+            board.push(move)
+            boards.append(board.copy())
+        return boards
 
     @property
     def mode(self) -> str:
