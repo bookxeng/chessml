@@ -64,6 +64,9 @@ body:has(.ghost) { cursor: grabbing; }
 .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .settings { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 .settings label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+.sound { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+.sound div { display: flex; align-items: center; gap: 8px; }
+.sound input { width: 110px; padding: 0; accent-color: var(--accent); }
 
 .evalbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); }
 .ev-w { background: var(--white-ev); } .ev-d { background: var(--draw-ev); } .ev-b { background: var(--black-ev); }

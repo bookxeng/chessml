@@ -38,4 +38,10 @@ Plain HTML/CSS/JS, no build step. Click-or-drag moves using **pointer events** (
 
 Also: ⏮ ◀ ▶ ⏭ + clickable move list + arrow keys to step through the game, Import card (chess.com username or pasted PGN), Game review card (accuracy, eval graph, label counts, per-move verdict).
 
-Tests: `tests/test_web.py` (tiny untrained net + fake LLM).
+**Sounds** (`static/sounds.js`, loaded before `app.js`): synthesised with the Web Audio API, no audio files, so nothing to license.
+- `soundsFor(san, ending)` reads the SAN: one base sound (`move` / `capture` / `castle`) plus accents (`promote`, then one of `mate` / `end` / `check`). `end` = a draw, or the last move of an imported game that ended by resignation or on time. Also `start` (new or loaded game) and `illegal` (a piece dropped on a square it can't go to).
+- Played for your move, the model's reply (queued ≥ 0.25 s after yours) and stepping forward; stepping back and Undo play a plain `move`. A new step cuts off the previous sound, so holding an arrow key doesn't pile up.
+- Mute button + volume slider in the settings card, saved in `localStorage` (`chessml.muted`, `chessml.volume`; default 0.7).
+- To tune a sound, edit `EFFECTS`. `Sound.schedule(ac, names, t, out)` also works on an `OfflineAudioContext`, to measure peak and length without listening.
+
+Tests: `tests/test_web.py` (tiny untrained net + fake LLM; the SAN → sound test runs `sounds.js` in node and is skipped without it).

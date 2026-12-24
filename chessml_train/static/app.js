@@ -212,7 +212,10 @@ function onSquare(name) {
 function tryMove(from, to) {
   const options = S.legal.filter((m) => m.from === from && m.to === to);
   selected = null;
-  if (options.length === 0) return renderBoard();
+  if (options.length === 0) {
+    Sound.play(["illegal"]);
+    return renderBoard();
+  }
   if (options.length === 1) return doMove(options[0].uci);
   // Promotion: let the user pick the piece.
   const promo = $("promo");
@@ -259,11 +262,48 @@ $("moves").addEventListener("click", (e) => {
   if (el) goTo(Number(el.dataset.ply));
 });
 
+// ------------------------------------------------------------------ sounds (sounds.js)
+
+function playPly(ply, options) {  // the sound of the move that reached `ply`
+  if (ply < 1) return;
+  const h = S.headers || {};
+  const ended = !!S.outcome || (S.at_imported_end && !!h.Result && h.Result !== "*");
+  Sound.play(soundsFor(S.sans[ply - 1], ended && ply === lastPly()), options);
+}
+
+function renderSound() {
+  const off = Sound.muted || Sound.volume === 0;
+  $("mute").textContent = off ? "🔇" : "🔊";
+  $("mute").title = off ? "Turn sound on" : "Turn sound off";
+  $("mute").setAttribute("aria-pressed", String(off));
+  $("volume").value = Sound.muted ? 0 : Math.round(Sound.volume * 100);
+}
+
+$("mute").onclick = () => {
+  if (Sound.muted || Sound.volume === 0) {
+    Sound.muted = false;
+    if (Sound.volume === 0) Sound.volume = Sound.DEFAULT_VOLUME;
+    Sound.play(["move"]);
+  } else {
+    Sound.muted = true;
+  }
+  renderSound();
+};
+$("volume").oninput = () => {
+  Sound.volume = $("volume").value / 100;
+  Sound.muted = false;
+  renderSound();
+};
+$("volume").onchange = () => Sound.play(["move"]);  // let the user hear the new level
+renderSound();
+
 // ------------------------------------------------------------------ stepping through the game
 
 function goTo(ply) {
   if (!S || busy) return;
   ply = Math.max(0, Math.min(lastPly(), ply));
+  if (ply > shownPly()) playPly(ply);
+  else if (ply < shownPly()) Sound.play(["move"]);   // taking moves back
   viewPly = ply === lastPly() ? null : ply;
   selected = null;
   renderView();
@@ -395,6 +435,7 @@ function loadGame(pgn, flip) {
   $("explain-card").hidden = true;
   run("Loading the game…", async () => {
     S = await api("/api/import", { pgn });
+    Sound.play(["start"]);
     $("mode").value = "analysis";
     flipped = !!flip;
     viewPly = 0;
@@ -508,6 +549,7 @@ async function engineMoveIfNeeded() {
   setStatus("Model is thinking…", "thinking");
   const r = await api("/api/engine-move", {});
   S = r.state;
+  playPly(lastPly(), { queue: true });
   renderSearch(r.search, `Why the model played ${r.san}: its search`);
 }
 
@@ -516,6 +558,7 @@ function doMove(uci) {
   viewPly = null;
   run("Moving…", async () => {
     S = (await api("/api/move", { move: uci })).state;
+    playPly(lastPly());
     render();
     busy = true;
     await engineMoveIfNeeded();
@@ -534,6 +577,7 @@ function newGame(fen) {
       color: mode === "play-black" ? "black" : "white",
       fen: fen || null,
     });
+    Sound.play(["start"]);
     render();
     busy = true;
     await engineMoveIfNeeded();
@@ -548,6 +592,7 @@ $("undo").onclick = () => run("Undoing…", async () => {
   hintMove = null;
   viewPly = null;
   S = await api("/api/undo", {});
+  Sound.play(["move"]);
 });
 $("hint").onclick = () => run("Searching…", async () => {
   const r = await api("/api/analyse", {});
